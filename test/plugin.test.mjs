@@ -216,7 +216,7 @@ const run = async (rt) => {
 test('bundle entry exports a Cordis plugin with host services injected', async () => {
   const entry = await import('../lib/index.js?t=' + Date.now())
   assert.equal(entry.name, 'thu-tok-auto')
-  assert.deepEqual(entry.inject, ['settings', 'credentials', 'timer', 'webServer', 'connection'])
+  assert.deepEqual(entry.inject, ['settings', 'credentials', 'timer', 'webServer'])
   const ui = fs.readFileSync(new URL('../lib/ui.js', import.meta.url), 'utf8')
   new vm.Script(ui, { filename: 'lib/ui.js' }) // parses as a plain script (no module syntax)
 })
@@ -709,6 +709,31 @@ test('host shell registers API routes, injects the UI script once, and starts Au
   assert.equal(autoTimer.disposed, true)
   assert.equal(routes.every((r) => r.disposed), true)
   assert.equal(indexListeners.length, 0)
+})
+
+test('new DSH loads without connection and keeps all plugin routes authenticated', async () => {
+  const shell = hostShellCtx({ connection: undefined })
+  const webServer = shell.ctx.get('webServer')
+  Object.assign(webServer, { authorize() {}, authPolicy() {}, readResource() {} })
+  const entry = await import('../lib/index.js')
+  await entry.apply(shell.ctx)
+  assert.equal(shell.routes.length, 8)
+  assert.ok(shell.routes.every((route) => route.auth === 'required'))
+  const state = shell.routes.find((route) => route.path === '/thu-tok-auto/api/status')
+  const ui = shell.routes.find((route) => route.path === '/thu-tok-auto/ui.js')
+  const peer = { signal: new AbortController().signal }
+  for (const route of [state, ui]) {
+    const unauth = fakeRes()
+    await route.handler(fakeReq('GET'), unauth.res)
+    assert.equal(unauth.out.code, 401)
+    const crossSite = fakeRes()
+    await route.handler(fakeReq('GET', { 'sec-fetch-site': 'cross-site' }), crossSite.res, peer)
+    assert.equal(crossSite.out.code, 403)
+    const accepted = fakeRes()
+    await route.handler(fakeReq('GET'), accepted.res, peer)
+    assert.equal(accepted.out.code, 200)
+  }
+  shell.effects[0]()
 })
 
 test('host shell rejects untrusted requests before invoking handlers', async () => {
@@ -4890,6 +4915,44 @@ test('a due background run with a stored account fills the login form itself, wi
   assert.equal(state.autoLogin.submitted, true)
   assert.equal(state.autoLoginBlocked, null)
   assert.ok(String(state.err).indexOf('账号') !== -1, 'the panel says an account was used, not that a person is needed')
+})
+
+test('manual Get tries a configured account in the headless browser before showing any window', async () => {
+  const arm = accountArm()
+  const rt = loginFormRun({ autoLogin: arm })
+  await rt.core.init()
+  const click = await rt.core.getTok()
+  assert.equal(arm.calls.length, 1)
+  assert.equal(rt.spawns.length, 1)
+  assert.ok(rt.spawns[0].argv.includes('--headless=new'))
+  assert.equal(click.loginOpened, 'headless')
+  assert.equal(click.loginRequired, false)
+})
+
+test('manual Get with no configured account goes straight to the existing visible fallback', async () => {
+  const arm = accountArm()
+  arm.availability = async () => ({ ok: false, reason: 'not-configured' })
+  const rt = loginFormRun({ autoLogin: arm })
+  await rt.core.init()
+  const click = await rt.core.getTok()
+  assert.equal(arm.calls.length, 0)
+  assert.equal(rt.spawns.length, 1)
+  assert.ok(!rt.spawns[0].argv.includes('--headless=new'))
+  assert.equal(click.loginOpened, 'launched')
+})
+
+test('manual Get reports a failed automatic attempt when it opens the visible fallback', async () => {
+  const arm = accountArm({ driver: async () => ({ attempted: true, ok: false, reason: 'credentials-rejected' }) })
+  const rt = loginFormRun({ autoLogin: arm })
+  await rt.core.init()
+  const click = await rt.core.getTok()
+  assert.equal(arm.calls.length, 1)
+  assert.equal(rt.spawns.length, 2)
+  assert.ok(rt.spawns[0].argv.includes('--headless=new'))
+  assert.ok(!rt.spawns[1].argv.includes('--headless=new'))
+  assert.equal(click.loginOpened, 'launched')
+  assert.match(click.err, /账号或密码错误/)
+  assert.match(click.err, /登录窗口已打开/)
 })
 
 test('without a stored account the login-form step asks for a person exactly as before', async () => {

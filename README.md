@@ -12,12 +12,12 @@ A Cordis profile bundle for DSH / DeepSeek Harness that obtains THU MadModel API
 
 Maintenance scope: fixes and compatibility maintenance. Published versions are listed on [npm](https://www.npmjs.com/package/thu-tok-auto); changes are recorded in the [changelog](CHANGELOG.md).
 
-The host contracts were historically checked against DSH `0.2.0-rc.2`. Browser discovery and process cleanup primarily target Windows with Edge or Chrome; other platforms have not completed real-device acceptance. **Automatic renewal against the live THU service remains unverified**: mocked regressions do not establish that the server will accept a restored session or a hidden browser's fingerprint. A live manual Get completed with stored credentials on Windows.
+Legacy authentication is supported. The route and page-injection contracts were also checked against the WebServer from DSH `0.2.3-alpha.2` in isolation. Browser discovery and process cleanup primarily target Windows with Edge or Chrome; other platforms have not completed real-device acceptance. **Automatic renewal against the live THU service remains unverified**: mocked regressions do not establish that the server will accept a restored session or a hidden browser's fingerprint. A live manual Get completed with stored credentials on Windows before this compatibility update. The updated Get path was verified with fixtures.
 
 ## Requirements
 
 - Node.js **22 or later**; the plugin uses built-in `fetch` and `WebSocket`.
-- A DSH profile with the settings, credentials, timer, web server, connection and `llm-pi-ai` services.
+- A DSH profile with the settings, credentials, timer, web server and `llm-pi-ai` services. Older hosts use their connection service for route authentication.
 - Edge or Chrome on the host for interactive login and browser-assisted renewal.
 - An authorized MadModel account and network access to MadModel and THU identity services. Off-campus WebVPN is not supported by this version.
 

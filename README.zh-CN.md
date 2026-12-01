@@ -8,13 +8,13 @@ DSH / DeepSeek Harness 的 Cordis profile bundle：获取清华 MadModel API tok
 
 ## 发布与维护状态
 
-维护范围为修复与兼容性维护；已发布版本见 [npm](https://www.npmjs.com/package/thu-tok-auto)，变更见 [CHANGELOG](CHANGELOG.md)。浏览器发现与进程清理主要面向 Windows Edge/Chrome，宿主契约历史上按 DSH `0.2.0-rc.2` 核对。
+维护范围为修复与兼容性维护；已发布版本见 [npm](https://www.npmjs.com/package/thu-tok-auto)，变更见 [CHANGELOG](CHANGELOG.md)。浏览器发现与进程清理主要面向 Windows Edge/Chrome，保留旧宿主认证方式，并用 DSH `0.2.3-alpha.2` 的 WebServer 隔离验证新版路由与页面注入。
 
-**真实站点 Auto 续期仍未完成验收。** 已在 Windows 上确认手动 Get 能用保存的账号完成登录、校验并写入令牌。跨平台真机与校外 WebVPN 不在已验收范围。
+**真实站点 Auto 续期仍未完成验收。** 此前已在 Windows 实测手动 Get 的登录、校验与令牌写入。本次调整后的 Get 路径已通过夹具，尚未在共享实例复验。跨平台真机与校外 WebVPN 不在已验收范围。
 
 ## 环境要求
 
-Node.js >= 22；具备 settings、credentials、timer、webServer、connection 与 `llm-pi-ai` 服务的 DSH profile；本机 Edge/Chrome、获授权的 MadModel 账号以及通往 MadModel/清华认证服务的网络。Auto 需要 DSH 宿主持续运行。
+Node.js >= 22；具备 settings、credentials、timer、webServer 与 `llm-pi-ai` 服务的 DSH profile；旧宿主用 connection 服务做路由认证。本机 Edge/Chrome、获授权的 MadModel 账号以及通往 MadModel/清华认证服务的网络。Auto 需要 DSH 宿主持续运行。
 
 ## 安装
 
