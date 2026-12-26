@@ -6,7 +6,7 @@ import vm from 'node:vm'
 import { EventEmitter } from 'node:events'
 import { test, before } from 'node:test'
 import { createCore, extractModelList, toProviderModels, buildCookieHeader, jwtExpiry, AUTO_REFRESH_MS, AUTO_RETRY_MS, CAPTURE_TIMEOUT_MS, HEADLESS_TIMEOUT_MS, CRED_REF, MANUAL_WAIT_MS, SSO_LOGIN_URL } from '../lib/core.js'
-import { createBrowserCloser, createApiHandlers } from '../lib/index.js'
+import { createBrowserCloser, createApiHandlers, createProfileLister, parseProcessJson, selectLaunchPort } from '../lib/index.js'
 
 const tk = () => 't' + Math.random().toString(36).slice(2) + 'k'
 
@@ -165,6 +165,7 @@ function createRuntime(options = {}) {
     // Which profile directories browsers on this machine hold (2026-10-05 round 17). The real one
     // reads the Windows process table; a test injects the answer so the decision is hermetic and
     // the suite does not depend on what happens to be running on the machine.
+    selectLaunchPort: options.selectLaunchPort,
     listBrowserProfiles: options.listBrowserProfiles || (async () => ({ ok: true, dirs: [] })),
     // The host's native hidden-page carrier (2026-10-04 round 10). Deliberately absent unless
     // a test asks for it: "this host cannot hand one out" is a state the plugin has to handle,
@@ -1355,6 +1356,9 @@ test('a window that closes itself is confirmed gone rather than closed again', a
   assert.equal(rt.closes.length, 1, 'a vanished window is confirmed, not assumed')
   assert.equal(rt.closes[0].reason, 'gone')
   assert.equal(rt.closes[0].port, 9333)
+  assert.equal(rt.stateData.owned, null)
+  assert.equal(rt.stateData.browserMine, false)
+  assert.equal(rt.stateData.browserPid, 0)
 })
 
 test('a login that never happens ends in an honest timeout and still closes our window', async () => {
@@ -2604,7 +2608,9 @@ test('the panel\'s own POST opens the login window inside the run that click sta
   assert.equal(body.loginRequired, true, 'a click that cannot renew asks for the login')
   assert.equal(body.loginOpened, 'launched', 'and opens the window inside that very run')
   assert.equal(fx.spawns.length, 1, 'one click, one window')
-  assert.match(fx.spawns[0].argv[0], /^--remote-debugging-port=93\d\d$/)
+  const debugPort = Number(fx.spawns[0].argv[0].split('=')[1])
+  assert.ok(debugPort >= 1024 && debugPort <= 65535)
+  assert.equal(fx.spawns[0].argv[0], '--remote-debugging-port=' + body.carrierPort)
   assert.equal(body.trace.bg, 0, 'the answer carries the record of this run')
   assert.equal(body.trace.opened, 'launched')
 
@@ -3507,7 +3513,7 @@ test('a debug port that will not even answer a probe does not swallow the click\
   const stuckClick = await stuck.core.getTok()
   assert.equal(stuckClick.loginOpened, 'no-debug-port', 'a click with nowhere to put a browser says exactly that')
   assert.equal(stuck.spawns.length, 0, 'and spends no browser on a port it could not even talk to')
-  assert.match(String(stuckClick.err), /9333-9343 均被占用/, 'the visible line names the range')
+  assert.match(String(stuckClick.err), /9333-9343 不可用，无法分配本地调试端口/, 'the visible line names the range')
   assert.match(String(stuckClick.err), /探测时报错/, 'and says that probing is what failed')
   assert.match(String(stuckClick.err), /socket hang up/, 'with the first real error text, not a category word')
 })
@@ -4855,6 +4861,124 @@ function accountArm(options = {}) {
 
 // A session that is gone: the IDP answers the password form, so the ladder's last resort is
 // the one this feature is about.
+test('a slow cold start gets more than four identity probes before Auto uses the account', async () => {
+  const arm = accountArm()
+  let probes = 0
+  const rt = loginFormRun({
+    autoLogin: arm,
+    cdp: async () => rt.spawns.length && ++probes === 5
+      ? { ok: true, browserId: ACCOUNT_UUID }
+      : { ok: false, running: false, reason: 'no-devtools' },
+  })
+  await rt.core.init()
+  await rt.core.autoTick()
+  assert.equal(arm.calls[0]?.uuid, ACCOUNT_UUID)
+  assert.equal(rt.spawns.length, 1)
+})
+
+test('missing startup identity never reaches stored credentials or leaves a phantom login', async () => {
+  const arm = accountArm()
+  const rt = loginFormRun({
+    autoLogin: arm,
+    cdp: async arg => arg.probeOnly
+      ? { ok: false, running: false, reason: 'no-devtools' }
+      : { ok: false, running: true, reason: 'no-ownership-evidence' },
+  })
+  await rt.core.init()
+  await rt.core.getTok()
+  await rt.timers.find(t => t.ms === 2500).fn()
+  const state = await rt.core.state()
+  assert.equal(arm.calls.length, 0)
+  assert.equal(state.autoLogin.reason, 'no-ownership-evidence')
+  assert.equal(state.browserOpen, false)
+  assert.equal(rt.closes.length, 2)
+})
+
+test('an exited launcher never starts an account attempt or an interactive Auto fallback', async () => {
+  const arm = accountArm()
+  let launches = 0
+  const rt = loginFormRun({
+    autoLogin: arm,
+    spawnBrowser: async () => {
+      launches++
+      return { pid: 4321, exited: () => true }
+    },
+  })
+  await rt.core.init()
+  await rt.core.autoTick()
+  const state = await rt.core.state()
+  assert.equal(arm.calls.length, 0)
+  assert.equal(launches, 1)
+  assert.equal(state.autoLogin.reason, 'browser-exited')
+  assert.equal(state.autoLogin.attempted, false)
+  assert.equal(state.browserOpen, false)
+  assert.equal(rt.closes.length, 1)
+})
+
+test('the next capture tick clears an interactive login after its process exits', async () => {
+  let started = false
+  let exited = false
+  const rt = loginFormRun({
+    spawnBrowser: async () => {
+      started = true
+      return { pid: 4321, exited: () => exited }
+    },
+    cdp: async () => started
+      ? { ok: true, browserId: ACCOUNT_UUID }
+      : { ok: false, running: false, reason: 'no-devtools' },
+  })
+  await rt.core.init()
+  await rt.core.getTok()
+  assert.equal((await rt.core.state()).loginWait, true)
+  exited = true
+  await rt.timers.find(t => t.ms === 2500).fn()
+  const state = await rt.core.state()
+  assert.equal(state.loginWait, false)
+  assert.equal(state.browserOpen, false)
+  assert.equal(rt.closes.length, 1)
+})
+
+test('a blocked port and a held directory use a different port and profile for the same Get', async () => {
+  const home = 'C:/Fixture User'
+  const profile = home + '/.dsh/madmodel/profile'
+  const rows = parseProcessJson(JSON.stringify({
+    ProcessId: 123, CommandLine: 'msedge.exe "--user-data-dir=' + profile + '" --remote-debugging-port=9333',
+  }))
+  const arm = accountArm()
+  const rt = loginFormRun({
+    home, autoLogin: arm,
+    selectLaunchPort: async preferred => {
+      assert.equal(preferred, 9333)
+      return 51234
+    },
+    listBrowserProfiles: createProfileLister({ listProcesses: async () => rows }),
+  })
+  await rt.core.init()
+  const click = await rt.core.getTok()
+  assert.equal(click.loginOpened, 'headless')
+  assert.equal(rt.spawns.length, 1)
+  assert.ok(rt.spawns[0].argv.includes('--remote-debugging-port=51234'))
+  assert.ok(rt.spawns[0].argv.some(arg => arg.startsWith('--user-data-dir=') && arg.includes('run-')))
+  assert.equal(arm.calls[0].port, 51234)
+  assert.equal(rt.stateData.owned.port, 51234)
+  assert.equal(rt.stateData.carrierProfile, 'isolated')
+})
+
+test('a loopback port held by another listener is skipped without closing it', async () => {
+  const { createServer } = await import('node:net')
+  const server = createServer()
+  await new Promise((resolve, reject) => server.once('error', reject).listen(0, '127.0.0.1', resolve))
+  try {
+    const held = server.address().port
+    const selected = await selectLaunchPort(held)
+    assert.ok(selected > 1023 && selected !== held)
+    assert.equal(await selectLaunchPort(selected), selected)
+    assert.equal(server.listening, true)
+  } finally {
+    server.close()
+  }
+})
+
 function loginFormRun(options = {}) {
   // Only the port this run's browser took answers with an instance id; every other port in the
   // range is quiet. That is what the real scan sees, and it keeps a second run from mistaking

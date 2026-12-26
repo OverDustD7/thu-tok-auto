@@ -634,6 +634,34 @@ function defaultAnswer(msg) {
   return { result: {} };
 }
 
+test('login checks distinguish missing, unavailable and changed browser identities before page access', async () => {
+  const input = { port: DRV_PORT, uuid: DRV_UUID, loginUrl: DRV_LOGIN, username: USER, password: PASS };
+  let reads = 0;
+  let pages = 0;
+  const driver = createLoginDriver({
+    readInstance: async () => { reads++; return { ok: false, reason: 'no-devtools' }; },
+    fetch: async () => { pages++; throw Error('unexpected page access'); },
+    sleep: async () => {},
+  });
+  assert.equal((await driver({ ...input, uuid: '' })).reason, 'no-ownership-evidence');
+  assert.equal(reads, 0);
+  assert.equal((await driver(input)).reason, 'identity-unavailable');
+  assert.equal(reads, 3);
+  assert.equal(pages, 0);
+});
+
+test('a transient identity read failure can recover before a single login submission', async () => {
+  const devtools = fakeDevtools({});
+  let reads = 0;
+  const driver = createLoginDriver({
+    fetch: devtools.fetchImpl, WebSocket: devtools.FakeWS, sleep: async () => {},
+    readInstance: async () => ++reads === 1 ? { ok: false, reason: 'no-devtools' } : { ok: true, id: DRV_UUID },
+  });
+  const out = await driver({ port: DRV_PORT, uuid: DRV_UUID, loginUrl: DRV_LOGIN, username: USER, password: PASS });
+  assert.equal(out.ok, true);
+  assert.equal(reads, 2);
+});
+
 function makeDriver(devtools) {
   return createLoginDriver({
     fetch: devtools.fetchImpl,

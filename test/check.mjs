@@ -457,7 +457,7 @@ for (const needle of ['pickCarrierPort', 'carrierPortNote', 'isolatedProfilePath
 if (!core.includes("reason: 'no-debug-port'") || !core.includes('probes: probes')) {
   throw new Error('the port scan must be one bounded pass and report how many ports it probed')
 }
-if (!/state\.err = '调试端口 ' \+ CDP_PORT_START \+ '-' \+ CDP_PORT_END \+ ' 均被占用' \+ whose \+ broken;/.test(core)) {
+if (!/state\.err = '调试端口 ' \+ CDP_PORT_START \+ '-' \+ CDP_PORT_END \+ ' 不可用，无法分配本地调试端口' \+ whose \+ broken;/.test(core)) {
   throw new Error('the bounded-exhaustion reading must name the whole range and say which part was a stranger and which probe broke')
 }
 if (!/portLeftover/.test(core)) {
